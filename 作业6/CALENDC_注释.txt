@@ -1,0 +1,788 @@
+CALENDC 中文注释版
+
+编译环境为 Open Watcom 1.9，16 位 DOS / 8086、小内存模型。
+参数为 -za99 -bt=dos -0 -ms -od -d2 -k4096。
+本文保留 CALENDC.DIS 的原始反汇编，在代码块前插入中文解释。
+这是 OBJ 反汇编，外部 CALL 的 00 00 和地址引用由链接器重定位。
+本次普通双 int 参数函数以 AX、DX 传参，返回 int 使用 AX。printf/scanf 使用栈传参。
+各函数的 BP 偏移分别解释，不能跨函数套用。CONST 保存字符串和数组初值，.debug_* 保存调试资料。
+建议先读 main_ → print_calendar_ → get_first_weekday_ → get_month_days_ → is_leap_year_。
+
+Module: D:\CALENDAR.C
+GROUP: 'DGROUP' CONST,CONST2,_DATA
+
+Segment: _TEXT BYTE USE16 000002AF bytes
+
+#include<stdio.h>
+
+
+// 判断是闰年还是平年
+int is_leap_year(int year)
+0000                          is_leap_year_:
+; 【中文注释】闰年函数入口。AX 传入 year；先保存 AX，调用 __STK 检查栈空间后恢复参数。
+0000    50                        push        ax
+0001    B8 14 00                  mov         ax,0x0014
+0004    E8 00 00                  call        __STK
+0007    58                        pop         ax
+; 【中文注释】保存调用者寄存器，BP 建立栈帧，SUB SP,6 预留局部空间。
+0008    53                        push        bx
+0009    51                        push        cx
+000A    52                        push        dx
+000B    56                        push        si
+000C    57                        push        di
+000D    55                        push        bp
+000E    89 E5                     mov         bp,sp
+0010    81 EC 06 00               sub         sp,0x0006
+0014                          L$1:
+; 【中文注释】[BP-6] 保存 year。BP 寻址默认使用 SS，访问本次调用自己的栈帧。
+0014    89 46 FA                  mov         word ptr -0x6[bp],ax
+
+{
+    return (year%400==0)||((year%4==0)&&(year%100!=0));
+; 【中文注释】0190h 是 400。CWD 把 AX 的符号扩展到 DX:AX，IDIV 的商在 AX、余数在 DX。
+0017    BB 90 01                  mov         bx,0x0190
+001A    8B 46 FA                  mov         ax,word ptr -0x6[bp]
+001D    99                        cwd
+001E    F7 FB                     idiv        bx
+; 【中文注释】TEST DX,DX 检查除以 400 的余数，零则跳到返回真分支。
+0020    85 D2                     test        dx,dx
+0022    74 1C                     je          L$3
+; 【中文注释】继续判断 year%4；余数非零跳向假分支，体现逻辑运算的短路求值。
+0024    BB 04 00                  mov         bx,0x0004
+0027    8B 46 FA                  mov         ax,word ptr -0x6[bp]
+002A    99                        cwd
+002B    F7 FB                     idiv        bx
+002D    85 D2                     test        dx,dx
+002F    75 0D                     jne         L$2
+; 【中文注释】0064h 是 100。余数非零且此前能被 4 整除，判定闰年。
+0031    BB 64 00                  mov         bx,0x0064
+0034    8B 46 FA                  mov         ax,word ptr -0x6[bp]
+0037    99                        cwd
+0038    F7 FB                     idiv        bx
+003A    85 D2                     test        dx,dx
+003C    75 02                     jne         L$3
+003E                          L$2:
+003E    EB 07                     jmp         L$4
+0040                          L$3:
+; 【中文注释】布尔表达式为真时写 1，为假时在 0047 写 0。
+0040    C7 46 FE 01 00            mov         word ptr -0x2[bp],0x0001
+0045    EB 05                     jmp         L$5
+0047                          L$4:
+0047    C7 46 FE 00 00            mov         word ptr -0x2[bp],0x0000
+004C                          L$5:
+004C    8B 46 FE                  mov         ax,word ptr -0x2[bp]
+004F    89 46 FC                  mov         word ptr -0x4[bp],ax
+
+}
+; 【中文注释】AX 返回布尔值，SP 恢复到 BP，再逆序恢复寄存器。RET 弹出返回 IP。
+0052    8B 46 FC                  mov         ax,word ptr -0x4[bp]
+0055                          L$6:
+0055    89 EC                     mov         sp,bp
+0057    5D                        pop         bp
+0058    5F                        pop         di
+0059    5E                        pop         si
+005A    5A                        pop         dx
+005B    59                        pop         cx
+005C    5B                        pop         bx
+005D    C3                        ret
+
+
+// 计算月份天数
+int get_month_days(int year,int month)
+
+Routine Size: 94 bytes,    Routine Base: _TEXT + 0000
+
+005E                          get_month_days_:
+; 【中文注释】月份天数函数入口。AX 传 year，DX 传 month，AX 返回月份天数。
+005E    50                        push        ax
+005F    B8 2A 00                  mov         ax,0x002a
+0062    E8 00 00                  call        __STK
+0065    58                        pop         ax
+0066    53                        push        bx
+0067    51                        push        cx
+0068    56                        push        si
+0069    57                        push        di
+006A    55                        push        bp
+006B    89 E5                     mov         bp,sp
+006D    81 EC 1E 00               sub         sp,0x001e
+0071                          L$7:
+; 【中文注释】本函数 year=[BP-2]，month=[BP-6]，返回值暂存在 [BP-4]。
+0071    89 46 FE                  mov         word ptr -0x2[bp],ax
+0074    89 56 FA                  mov         word ptr -0x6[bp],dx
+
+{
+    int days[]={31,28,31,30,31,30,31,31,30,31,30,31};
+; 【中文注释】days 是普通局部数组，占 12×2=24 字节。设置 ES=SS、DI=BP-1Eh，REP MOVSW 从数据段复制 12 个字到栈上。
+0077    B9 0C 00                  mov         cx,0x000c
+007A    8C D0                     mov         ax,ss
+007C    8E C0                     mov         es,ax
+007E    8D 7E E2                  lea         di,-0x1e[bp]
+0081    BE 00 00                  mov         si,offset DGROUP:L$52
+0084    F3 A5                     rep movsw
+
+
+    if(is_leap_year(year)&&month==2){
+; 【中文注释】AX 装入 year 调用闰年函数，返回 0 时直接走普通月份分支。
+0086    8B 46 FE                  mov         ax,word ptr -0x2[bp]
+0089    E8 00 00                  call        is_leap_year_
+008C    85 C0                     test        ax,ax
+008E    74 06                     je          L$8
+; 【中文注释】仅闰年且 month==2 时返回 001Dh，即十进制 29。
+0090    83 7E FA 02               cmp         word ptr -0x6[bp],0x0002
+0094    74 02                     je          L$9
+0096                          L$8:
+0096    EB 07                     jmp         L$10
+
+        return 29;
+0098                          L$9:
+0098    C7 46 FC 1D 00            mov         word ptr -0x4[bp],0x001d
+009D    EB 0B                     jmp         L$11
+
+    }
+    else{
+        return days[month-1];
+009F                          L$10:
+; 【中文注释】SI=month×2，每个 DOS int 占 2 字节。地址 BP-20h+2×month 等于 days 基址 BP-1Eh 加 2×(month-1)。
+009F    8B 76 FA                  mov         si,word ptr -0x6[bp]
+00A2    D1 E6                     shl         si,0x01
+00A4    8B 42 E0                  mov         ax,word ptr -0x20[bp+si]
+00A7    89 46 FC                  mov         word ptr -0x4[bp],ax
+
+    }
+}
+00AA                          L$11:
+; 【中文注释】将天数装入 AX 返回，释放局部数组的栈空间。
+00AA    8B 46 FC                  mov         ax,word ptr -0x4[bp]
+00AD                          L$12:
+00AD    89 EC                     mov         sp,bp
+00AF    5D                        pop         bp
+00B0    5F                        pop         di
+00B1    5E                        pop         si
+00B2    59                        pop         cx
+00B3    5B                        pop         bx
+00B4    C3                        ret
+
+
+// 月初星期函数
+int get_first_weekday(int year,int month)
+
+Routine Size: 87 bytes,    Routine Base: _TEXT + 005E
+
+00B5                          get_first_weekday_:
+; 【中文注释】月初星期函数，AX、DX 分别传入年份和月份。
+00B5    50                        push        ax
+00B6    B8 18 00                  mov         ax,0x0018
+00B9    E8 00 00                  call        __STK
+00BC    58                        pop         ax
+00BD    53                        push        bx
+00BE    51                        push        cx
+00BF    56                        push        si
+00C0    57                        push        di
+00C1    55                        push        bp
+00C2    89 E5                     mov         bp,sp
+00C4    81 EC 0C 00               sub         sp,0x000c
+00C8                          L$13:
+; 【中文注释】year=[BP-0Ch]，month=[BP-0Ah]；y=[BP-6]，weekday=[BP-4]，m=[BP-2]。
+00C8    89 46 F4                  mov         word ptr -0xc[bp],ax
+00CB    89 56 F6                  mov         word ptr -0xa[bp],dx
+
+{
+    int y=year-1;
+; 【中文注释】计算 y=year-1，保存到栈帧。
+00CE    8B 46 F4                  mov         ax,word ptr -0xc[bp]
+00D1    48                        dec         ax
+00D2    89 46 FA                  mov         word ptr -0x6[bp],ax
+
+    int weekday=(y+y/4-y/100+y/400+1)%7;
+; 【中文注释】编译器用符号修正和算术右移两位计算有符号 y/4。本题 y 为正数，修正值为零。
+00D5    8B 46 FA                  mov         ax,word ptr -0x6[bp]
+00D8    99                        cwd
+00D9    B1 02                     mov         cl,0x02
+00DB    D3 E2                     shl         dx,cl
+00DD    1B C2                     sbb         ax,dx
+00DF    D3 F8                     sar         ax,cl
+00E1    8B 4E FA                  mov         cx,word ptr -0x6[bp]
+00E4    01 C1                     add         cx,ax
+; 【中文注释】除以 100，取商，从累计值 CX 中扣除。
+00E6    BB 64 00                  mov         bx,0x0064
+00E9    8B 46 FA                  mov         ax,word ptr -0x6[bp]
+00EC    99                        cwd
+00ED    F7 FB                     idiv        bx
+00EF    29 C1                     sub         cx,ax
+; 【中文注释】除以 400，取商，加到累计值，再加 1。
+00F1    BB 90 01                  mov         bx,0x0190
+00F4    8B 46 FA                  mov         ax,word ptr -0x6[bp]
+00F7    99                        cwd
+00F8    F7 FB                     idiv        bx
+00FA    01 C8                     add         ax,cx
+00FC    40                        inc         ax
+; 【中文注释】除以 7 取 DX 余数，得到元旦的星期，0 表示星期日。
+00FD    BB 07 00                  mov         bx,0x0007
+0100    99                        cwd
+0101    F7 FB                     idiv        bx
+0103    89 56 FC                  mov         word ptr -0x4[bp],dx
+
+    int m=1;
+; 【中文注释】m 初始化为 1。
+0106    C7 46 FE 01 00            mov         word ptr -0x2[bp],0x0001
+
+
+    while(m<month){
+010B                          L$14:
+; 【中文注释】比较 m 与 month，m>=month 就退出，避免加上目标月份自己的天数。
+010B    8B 46 FE                  mov         ax,word ptr -0x2[bp]
+010E    3B 46 F6                  cmp         ax,word ptr -0xa[bp]
+0111    7D 14                     jge         L$17
+
+        weekday+=get_month_days(year,m);
+0113                          L$15:
+; 【中文注释】DX=m，AX=year，调用 get_month_days_；返回的 AX 加入 weekday。
+0113    8B 56 FE                  mov         dx,word ptr -0x2[bp]
+0116    8B 46 F4                  mov         ax,word ptr -0xc[bp]
+0119    E8 00 00                  call        get_month_days_
+011C    01 46 FC                  add         word ptr -0x4[bp],ax
+
+        m++;
+; 【中文注释】m 加一，随后跳回循环条件。未优化代码仍保留了自增前读取旧值的指令。
+011F    8B 46 FE                  mov         ax,word ptr -0x2[bp]
+0122    FF 46 FE                  inc         word ptr -0x2[bp]
+
+    }
+0125                          L$16:
+0125    EB E4                     jmp         L$14
+
+
+    return weekday%7;
+0127                          L$17:
+; 【中文注释】累计天数除以 7，余数作为目标月份 1 号的星期返回。
+0127    BB 07 00                  mov         bx,0x0007
+012A    8B 46 FC                  mov         ax,word ptr -0x4[bp]
+012D    99                        cwd
+012E    F7 FB                     idiv        bx
+0130    89 56 F8                  mov         word ptr -0x8[bp],dx
+
+}
+0133    8B 46 F8                  mov         ax,word ptr -0x8[bp]
+0136                          L$18:
+0136    89 EC                     mov         sp,bp
+0138    5D                        pop         bp
+0139    5F                        pop         di
+013A    5E                        pop         si
+013B    59                        pop         cx
+013C    5B                        pop         bx
+013D    C3                        ret
+
+
+// 打印日历
+void print_calendar(int year,int month)
+
+Routine Size: 137 bytes,    Routine Base: _TEXT + 00B5
+
+013E                          print_calendar_:
+; 【中文注释】日历输出函数入口，同样通过 AX、DX 接收 year、month。
+013E    50                        push        ax
+013F    B8 20 00                  mov         ax,0x0020
+0142    E8 00 00                  call        __STK
+0145    58                        pop         ax
+0146    53                        push        bx
+0147    51                        push        cx
+0148    56                        push        si
+0149    57                        push        di
+014A    55                        push        bp
+014B    89 E5                     mov         bp,sp
+014D    81 EC 0E 00               sub         sp,0x000e
+0151                          L$19:
+; 【中文注释】year=[BP-0Eh]，month=[BP-0Ch]，days=[BP-8]，first=[BP-6]，i=[BP-4]，day=[BP-2]。
+0151    89 46 F2                  mov         word ptr -0xe[bp],ax
+0154    89 56 F4                  mov         word ptr -0xc[bp],dx
+
+{
+    int days=get_month_days(year,month);
+; 【中文注释】调用月份天数函数，AX 返回值保存为 days。
+0157    8B 56 F4                  mov         dx,word ptr -0xc[bp]
+015A    8B 46 F2                  mov         ax,word ptr -0xe[bp]
+015D    E8 00 00                  call        get_month_days_
+0160    89 46 F8                  mov         word ptr -0x8[bp],ax
+
+    int first=get_first_weekday(year,month);
+; 【中文注释】调用月初星期函数，AX 返回值保存为 first。
+0163    8B 56 F4                  mov         dx,word ptr -0xc[bp]
+0166    8B 46 F2                  mov         ax,word ptr -0xe[bp]
+0169    E8 00 00                  call        get_first_weekday_
+016C    89 46 FA                  mov         word ptr -0x6[bp],ax
+
+    int i;
+    int day=1;
+; 【中文注释】day 初始化为 1。
+016F    C7 46 FE 01 00            mov         word ptr -0x2[bp],0x0001
+
+
+    printf("\n%d-%02d\n",year,month);
+; 【中文注释】printf 是可变参数函数，这里使用栈传参。依次压入 month、year、格式字符串地址。
+0174    8B 46 F4                  mov         ax,word ptr -0xc[bp]
+0177    50                        push        ax
+0178    8B 46 F2                  mov         ax,word ptr -0xe[bp]
+017B    50                        push        ax
+017C    B8 00 00                  mov         ax,offset DGROUP:L$43
+017F    50                        push        ax
+0180    E8 00 00                  call        printf_
+; 【中文注释】调用者用 ADD SP,6 释放三个 2 字节参数。返回地址由 RET 弹出。
+0183    83 C4 06                  add         sp,0x0006
+
+    printf("Su Mo Tu We Th Fr Sa \n");
+; 【中文注释】输出星期表头，只压入一个格式字符串地址，调用后释放 2 字节。
+0186    B8 0A 00                  mov         ax,offset DGROUP:L$44
+0189    50                        push        ax
+018A    E8 00 00                  call        printf_
+018D    83 C4 02                  add         sp,0x0002
+
+
+    for(i=0;i<first;i++){
+0190                          L$20:
+; 【中文注释】空白格循环初始化 i=0。
+0190    C7 46 FC 00 00            mov         word ptr -0x4[bp],0x0000
+0195                          L$21:
+; 【中文注释】i>=first 时结束空白格循环。
+0195    8B 46 FC                  mov         ax,word ptr -0x4[bp]
+0198    3B 46 FA                  cmp         ax,word ptr -0x6[bp]
+019B    7D 12                     jge         L$24
+
+        printf("   ");
+019D                          L$22:
+; 【中文注释】每次 printf 输出三个空格，占一个日期位置。
+019D    B8 21 00                  mov         ax,offset DGROUP:L$45
+01A0    50                        push        ax
+01A1    E8 00 00                  call        printf_
+01A4    83 C4 02                  add         sp,0x0002
+
+    }
+01A7                          L$23:
+; 【中文注释】i 加一，跳回循环条件。
+01A7    8B 46 FC                  mov         ax,word ptr -0x4[bp]
+01AA    FF 46 FC                  inc         word ptr -0x4[bp]
+01AD    EB E6                     jmp         L$21
+
+
+
+
+    while(day<=days){
+01AF                          L$24:
+; 【中文注释】day>days 时退出日期循环；等于 days 时仍输出最后一天。
+01AF    8B 46 FE                  mov         ax,word ptr -0x2[bp]
+01B2    3B 46 F8                  cmp         ax,word ptr -0x8[bp]
+01B5    7F 30                     jg          L$29
+
+        printf("%2d ",day);
+01B7                          L$25:
+; 【中文注释】压入 day 和格式字符串地址，printf 按最小两位宽度输出日期，再输出一个空格。
+01B7    8B 46 FE                  mov         ax,word ptr -0x2[bp]
+01BA    50                        push        ax
+01BB    B8 25 00                  mov         ax,offset DGROUP:L$46
+01BE    50                        push        ax
+01BF    E8 00 00                  call        printf_
+01C2    83 C4 04                  add         sp,0x0004
+
+        if((first+day)%7==0){
+; 【中文注释】计算 (first+day)%7，余数为零表示刚输出星期六，需要换行。
+01C5    8B 46 FA                  mov         ax,word ptr -0x6[bp]
+01C8    03 46 FE                  add         ax,word ptr -0x2[bp]
+01CB    BB 07 00                  mov         bx,0x0007
+01CE    99                        cwd
+01CF    F7 FB                     idiv        bx
+01D1    85 D2                     test        dx,dx
+01D3    75 0A                     jne         L$27
+
+            printf("\n");
+01D5                          L$26:
+; 【中文注释】输出周末换行。
+01D5    B8 2A 00                  mov         ax,offset DGROUP:L$47
+01D8    50                        push        ax
+01D9    E8 00 00                  call        printf_
+01DC    83 C4 02                  add         sp,0x0002
+
+        }
+        day++;
+01DF                          L$27:
+; 【中文注释】[BP-2] 即 day 自增。此处增加的是当前日期，月份天数 days 保持不变。
+01DF    8B 46 FE                  mov         ax,word ptr -0x2[bp]
+01E2    FF 46 FE                  inc         word ptr -0x2[bp]
+
+    }
+01E5                          L$28:
+01E5    EB C8                     jmp         L$24
+
+
+    if((first+days)%7!=0)
+01E7                          L$29:
+; 【中文注释】用固定的 days 检查最后一天是否已经换行，避免重复输出空行。
+01E7    8B 46 FA                  mov         ax,word ptr -0x6[bp]
+01EA    03 46 F8                  add         ax,word ptr -0x8[bp]
+01ED    BB 07 00                  mov         bx,0x0007
+01F0    99                        cwd
+01F1    F7 FB                     idiv        bx
+01F3    85 D2                     test        dx,dx
+01F5    74 0A                     je          L$30
+
+        printf("\n");
+01F7    B8 2A 00                  mov         ax,offset DGROUP:L$47
+01FA    50                        push        ax
+01FB    E8 00 00                  call        printf_
+01FE    83 C4 02                  add         sp,0x0002
+
+}
+0201                          L$30:
+; 【中文注释】撤销输出函数栈帧，恢复调用者寄存器，返回 main。
+0201    89 EC                     mov         sp,bp
+0203    5D                        pop         bp
+0204    5F                        pop         di
+0205    5E                        pop         si
+0206    59                        pop         cx
+0207    5B                        pop         bx
+0208    C3                        ret
+
+
+int main()
+
+Routine Size: 203 bytes,    Routine Base: _TEXT + 013E
+
+0209                          main_:
+; 【中文注释】main 入口，先检查栈，再保存寄存器和分配局部空间。
+0209    B8 18 00                  mov         ax,0x0018
+020C    E8 00 00                  call        __STK
+020F    53                        push        bx
+0210    51                        push        cx
+0211    52                        push        dx
+0212    56                        push        si
+0213    57                        push        di
+0214    55                        push        bp
+0215    89 E5                     mov         bp,sp
+0217    81 EC 06 00               sub         sp,0x0006
+
+{
+    int year;
+    int month;
+
+    printf("Please input year (1900-2099): ");
+021B                          L$31:
+021B    B8 2C 00                  mov         ax,offset DGROUP:L$48
+021E    50                        push        ax
+021F    E8 00 00                  call        printf_
+0222    83 C4 02                  add         sp,0x0002
+
+    if (scanf("%d",&year)!=1||year<1900||year>2099){
+; 【中文注释】LEA 取 year 的地址传给 scanf，接着压入 %d 格式地址。year 位于 [BP-4]。
+0225    8D 46 FC                  lea         ax,-0x4[bp]
+0228    50                        push        ax
+0229    B8 4C 00                  mov         ax,offset DGROUP:L$49
+022C    50                        push        ax
+022D    E8 00 00                  call        scanf_
+0230    83 C4 04                  add         sp,0x0004
+; 【中文注释】AX 是 scanf 成功转换的项数。必须为 1，才能继续读取并比较 year。
+0233    3D 01 00                  cmp         ax,0x0001
+0236    75 07                     jne         L$32
+; 【中文注释】076Ch=1900，0833h=2099，使用有符号比较检查范围。
+0238    81 7E FC 6C 07            cmp         word ptr -0x4[bp],0x076c
+023D    7D 02                     jge         L$33
+023F                          L$32:
+023F    EB 07                     jmp         L$34
+0241                          L$33:
+0241    81 7E FC 33 08            cmp         word ptr -0x4[bp],0x0833
+0246    7E 11                     jle         L$35
+
+        printf("Invalid input.\n");
+0248                          L$34:
+; 【中文注释】年份无效时打印错误并设置 main 返回值为 1。
+0248    B8 4F 00                  mov         ax,offset DGROUP:L$50
+024B    50                        push        ax
+024C    E8 00 00                  call        printf_
+024F    83 C4 02                  add         sp,0x0002
+
+        return 1;
+0252    C7 46 FA 01 00            mov         word ptr -0x6[bp],0x0001
+0257    EB 4A                     jmp         L$40
+
+    }
+
+    printf("Please input month (1-12): ");
+0259                          L$35:
+; 【中文注释】合法年份继续显示月份提示。
+0259    B8 5F 00                  mov         ax,offset DGROUP:L$51
+025C    50                        push        ax
+025D    E8 00 00                  call        printf_
+0260    83 C4 02                  add         sp,0x0002
+
+    if (scanf("%d",&month)!=1||month<1||month>12){
+; 【中文注释】month 位于 [BP-2]，把它的地址和格式地址压栈，调用 scanf。
+0263    8D 46 FE                  lea         ax,-0x2[bp]
+0266    50                        push        ax
+0267    B8 4C 00                  mov         ax,offset DGROUP:L$49
+026A    50                        push        ax
+026B    E8 00 00                  call        scanf_
+026E    83 C4 04                  add         sp,0x0004
+; 【中文注释】检查读取成功且 month 在 1～12 之间。
+0271    3D 01 00                  cmp         ax,0x0001
+0274    75 06                     jne         L$36
+0276    83 7E FE 01               cmp         word ptr -0x2[bp],0x0001
+027A    7D 02                     jge         L$37
+027C                          L$36:
+027C    EB 06                     jmp         L$38
+027E                          L$37:
+027E    83 7E FE 0C               cmp         word ptr -0x2[bp],0x000c
+0282    7E 11                     jle         L$39
+
+        printf("Invalid input.\n");
+0284                          L$38:
+; 【中文注释】月份错误时打印错误并返回 1。
+0284    B8 4F 00                  mov         ax,offset DGROUP:L$50
+0287    50                        push        ax
+0288    E8 00 00                  call        printf_
+028B    83 C4 02                  add         sp,0x0002
+
+        return 1;
+028E    C7 46 FA 01 00            mov         word ptr -0x6[bp],0x0001
+0293    EB 0E                     jmp         L$40
+
+    }
+
+    print_calendar(year,month);
+0295                          L$39:
+; 【中文注释】DX=month、AX=year，通过寄存器传参调用 print_calendar_。
+0295    8B 56 FE                  mov         dx,word ptr -0x2[bp]
+0298    8B 46 FC                  mov         ax,word ptr -0x4[bp]
+029B    E8 00 00                  call        print_calendar_
+
+
+    return 0;
+; 【中文注释】正常结束，main 返回 0。
+029E    C7 46 FA 00 00            mov         word ptr -0x6[bp],0x0000
+
+}
+02A3                          L$40:
+; 【中文注释】AX 带回 main 的返回值，恢复栈帧后返回 C 运行库。
+02A3    8B 46 FA                  mov         ax,word ptr -0x6[bp]
+02A6                          L$41:
+02A6    89 EC                     mov         sp,bp
+02A8    5D                        pop         bp
+02A9    5F                        pop         di
+02AA    5E                        pop         si
+02AB    5A                        pop         dx
+02AC    59                        pop         cx
+02AD    5B                        pop         bx
+02AE    C3                        ret
+02AF                          L$42:
+
+Routine Size: 166 bytes,    Routine Base: _TEXT + 0209
+
+No disassembly errors
+
+Segment: CONST WORD USE16 0000007B bytes
+0000                          L$43:
+0000    0A 25 64 2D 25 30 32 64 0A 00                   .%d-%02d..
+000A                          L$44:
+000A    53 75 20 4D 6F 20 54 75 20 57 65 20 54 68 20 46 Su Mo Tu We Th F
+001A    72 20 53 61 20 0A 00                            r Sa ..
+0021                          L$45:
+0021    20 20 20 00                                        .
+0025                          L$46:
+0025    25 32 64 20 00                                  %2d .
+002A                          L$47:
+002A    0A 00                                           ..
+002C                          L$48:
+002C    50 6C 65 61 73 65 20 69 6E 70 75 74 20 79 65 61 Please input yea
+003C    72 20 28 31 39 30 30 2D 32 30 39 39 29 3A 20 00 r (1900-2099): .
+004C                          L$49:
+004C    25 64 00                                        %d.
+004F                          L$50:
+004F    49 6E 76 61 6C 69 64 20 69 6E 70 75 74 2E 0A 00 Invalid input...
+005F                          L$51:
+005F    50 6C 65 61 73 65 20 69 6E 70 75 74 20 6D 6F 6E Please input mon
+006F    74 68 20 28 31 2D 31 32 29 3A 20 00             th (1-12): .
+
+Segment: CONST2 WORD USE16 00000000 bytes
+
+Segment: _DATA WORD USE16 00000018 bytes
+0000                          L$52:
+0000    1F 00 1C 00 1F 00 1E 00 1F 00 1E 00 1F 00 1F 00 ................
+0010    1E 00 1F 00 1E 00 1F 00                         ........
+
+Segment: .debug_info BYTE USE32 000003C5 bytes
+0000                          L$53:
+0000    C1 03 00 00 02 00                               ......
+0006    00 00 00 00                                     DD	offset L$55
+000A    02 06 C4 03 00 00 44 3A 5C 43 41 4C 45 4E 44 41 ......D:\CALENDA
+001A    52 2E 43 00                                     R.C.
+001E    00 00 00 00                                     DD	offset L$54
+0022    01 00 56 31 2E 30 20 57 41 54 43 4F 4D 00 00    ..V1.0 WATCOM..
+0031    00 00 00 00                                     DD	offset L$56
+0035    00 00 00 00 02                                  .....
+003A    04 00 00 00                                     DD	offset L$57
+003E    09 63 68 61 72 00 08 01 09 73 69 67 6E 65 64 20 .char....signed
+004E    63 68 61 72 00 06 01 09 75 6E 73 69 67 6E 65 64 char....unsigned
+005E    20 63 68 61 72 00 08 01 09 73 68 6F 72 74 00 05  char....short..
+006E    02 09 75 6E 73 69 67 6E 65 64 20 73 68 6F 72 74 ..unsigned short
+007E    00 07 02 09 69 6E 74 00 05 02 09 75 6E 73 69 67 ....int....unsig
+008E    6E 65 64 20 69 6E 74 00 07 02 09 6C 6F 6E 67 00 ned int....long.
+009E    05 04 09 75 6E 73 69 67 6E 65 64 20 6C 6F 6E 67 ...unsigned long
+00AE    00 07 04 09 5F 5F 69 6E 74 36 34 00 05 08 09 75 ....__int64....u
+00BE    6E 73 69 67 6E 65 64 20 5F 5F 69 6E 74 36 34 00 nsigned __int64.
+00CE    07 08 09 5F 42 6F 6F 6C 00 07 01 88 01 35 01 00 ..._Bool.....5..
+00DE    00 01 81 00 00 00 14 03 0A                      .........
+00E7    00 00                                           DW	seg is_leap_year_
+00E9    69 73 5F 6C 65 61 70 5F 79 65 61 72 00 01 00 01 is_leap_year....
+00F9    01 00 00 02 91 0C                               ......
+00FF    00 00                                           DW	offset is_leap_year_
+0101    5E 00                                           DW	offset get_month_days_
+0103    00 02 90 21 C8 01 79 65 61 72 00 02 91 7A 01 6B ...!..year...z.k
+0113    81 00 00 00 D2 01 01 00 01 2E 72 65 74 75 72 6E ..........return
+0123    00 01 6B 81 00 00 00 66 34 01 00 00             ..k....f4...
+012F    14 00                                           DW	offset L$1
+0131    55 00                                           DW	offset L$6
+0133    00 00 88 01 CF 01 00 00 01 81 00 00 00 13 03 0A ................
+0143    00 00                                           DW	seg get_month_days_
+0145    67 65 74 5F 6D 6F 6E 74 68 5F 64 61 79 73 00 01 get_month_days..
+0155    00 01 01 00 00 02 91 0A                         ........
+015D    5E 00                                           DW	offset get_month_days_
+015F    B5 00                                           DW	offset get_first_weekday_
+0161    00 02 90 21 C8 01 79 65 61 72 00 02 91 7E 01 6B ...!..year...~.k
+0171    81 00 00 00 C8 01 6D 6F 6E 74 68 00 02 91 7A 01 ......month...z.
+0181    6E 81 00 00 00 D2 01 01 00 01 2E 72 65 74 75 72 n..........retur
+0191    6E 00 01 6B 81 00 00 00 66 CE 01 00 00          n..k....f....
+019E    71 00                                           DW	offset L$7
+01A0    AD 00                                           DW	offset L$12
+01A2    18 0C 81 00 00 00 D2 01 01 00 00 64 61 79 73 00 ...........days.
+01B2    02 91 62 A2 01 00 00 66 C3 01 00 00             ..b....f....
+01BE    98 00                                           DW	offset L$9
+01C0    9F 00                                           DW	offset L$10
+01C2    00 66 CD 01 00 00                               .f....
+01C8    9F 00                                           DW	offset L$10
+01CA    AA 00                                           DW	offset L$11
+01CC    00 00 00 88 01 7B 02 00 00 01 81 00 00 00 13 03 .....{..........
+01DC    0A                                              .
+01DD    00 00                                           DW	seg get_first_weekday_
+01DF    67 65 74 5F 66 69 72 73 74 5F 77 65 65 6B 64 61 get_first_weekda
+01EF    79 00 01 00 01 01 00 00 02 91 0A                y..........
+01FA    B5 00                                           DW	offset get_first_weekday_
+01FC    3E 01                                           DW	offset print_calendar_
+01FE    00 02 90 21 C8 01 79 65 61 72 00 02 91 74 01 6B ...!..year...t.k
+020E    81 00 00 00 C8 01 6D 6F 6E 74 68 00 02 91 76 01 ......month...v.
+021E    6E 81 00 00 00 D2 01 01 00 01 2E 72 65 74 75 72 n..........retur
+022E    6E 00 01 6B 81 00 00 00 66 7A 02 00 00          n..k....fz...
+023B    C8 00                                           DW	offset L$13
+023D    36 01                                           DW	offset L$18
+023F    D2 01 01 00 00 79 00 02 91 7A 81 00 00 00 D2 01 .....y...z......
+024F    01 00 00 77 65 65 6B 64 61 79 00 02 91 7C 81 00 ...weekday...|..
+025F    00 00 D2 01 01 00 00 6D 00 02 91 7E 81 00 00 00 .......m...~....
+026F    66 79 02 00 00                                  fy...
+0274    13 01                                           DW	offset L$15
+0276    25 01                                           DW	offset L$16
+0278    00 00 00 09 76 6F 69 64 00 07 00 88 01 48 03 00 ....void.....H..
+0288    00 01 7B 02 00 00 13 03 0A                      ..{......
+0291    00 00                                           DW	seg print_calendar_
+0293    70 72 69 6E 74 5F 63 61 6C 65 6E 64 61 72 00 01 print_calendar..
+02A3    00 01 01 00 00 02 91 0A                         ........
+02AB    3E 01                                           DW	offset print_calendar_
+02AD    09 02                                           DW	offset main_
+02AF    00 02 90 21 C8 01 79 65 61 72 00 02 91 72 01 6B ...!..year...r.k
+02BF    81 00 00 00 C8 01 6D 6F 6E 74 68 00 02 91 74 01 ......month...t.
+02CF    6E 81 00 00 00 66 47 03 00 00                   n....fG...
+02D9    51 01                                           DW	offset L$19
+02DB    01 02                                           DW	offset L$30
+02DD    D2 01 01 00 00 64 61 79 73 00 02 91 78 81 00 00 .....days...x...
+02ED    00 D2 01 01 00 00 66 69 72 73 74 00 02 91 7A 81 ......first...z.
+02FD    00 00 00 D2 01 01 00 00 69 00 02 91 7C 81 00 00 ........i...|...
+030D    00 D2 01 01 00 00 64 61 79 00 02 91 7E 81 00 00 ......day...~...
+031D    00 66 32 03 00 00                               .f2...
+0323    90 01                                           DW	offset L$20
+0325    AF 01                                           DW	offset L$24
+0327    66 31 03 00 00                                  f1...
+032C    9D 01                                           DW	offset L$22
+032E    A7 01                                           DW	offset L$23
+0330    00 00 66 46 03 00 00                            ..fF...
+0337    B7 01                                           DW	offset L$25
+0339    E5 01                                           DW	offset L$28
+033B    66 45 03 00 00                                  fE...
+0340    D5 01                                           DW	offset L$26
+0342    DF 01                                           DW	offset L$27
+0344    00 00 00 00 88 01 C3 03 00 00 01 81 00 00 00 12 ................
+0354    03 0A                                           ..
+0356    00 00                                           DW	seg main_
+0358    6D 61 69 6E 00 01 00 01 01 00 00 02 91 0C       main..........
+0366    09 02                                           DW	offset main_
+0368    AF 02                                           DW	offset L$42
+036A    00 02 90 21 D2 01 01 00 01 2E 72 65 74 75 72 6E ...!......return
+037A    00 01 6B 81 00 00 00 66 C2 03 00 00             ..k....f....
+0386    1B 02                                           DW	offset L$31
+0388    A6 02                                           DW	offset L$41
+038A    D2 01 01 00 00 79 65 61 72 00 02 91 7C 81 00 00 .....year...|...
+039A    00 D2 01 01 00 00 6D 6F 6E 74 68 00 02 91 7E 81 ......month...~.
+03AA    00 00 00 66 B7 03 00 00                         ...f....
+03B2    48 02                                           DW	offset L$34
+03B4    59 02                                           DW	offset L$35
+03B6    00 66 C1 03 00 00                               .f....
+03BC    84 02                                           DW	offset L$38
+03BE    95 02                                           DW	offset L$39
+03C0    00 00 00 00 00                                  .....
+
+Segment: .debug_pubnames BYTE USE32 00000068 bytes
+0000    64 00 00 00 02 00                               d.....
+0006    00 00 00 00                                     DD	offset L$53
+000A    AF 02 00 00 D9 00 00 00 69 73 5F 6C 65 61 70 5F ........is_leap_
+001A    79 65 61 72 00 35 01 00 00 67 65 74 5F 6D 6F 6E year.5...get_mon
+002A    74 68 5F 64 61 79 73 00 CF 01 00 00 67 65 74 5F th_days.....get_
+003A    66 69 72 73 74 5F 77 65 65 6B 64 61 79 00 83 02 first_weekday...
+004A    00 00 70 72 69 6E 74 5F 63 61 6C 65 6E 64 61 72 ..print_calendar
+005A    00 48 03 00 00 6D 61 69 6E 00 00 00 00 00       .H...main.....
+
+Segment: .debug_aranges BYTE USE32 00000024 bytes
+0000    20 00 00 00 02 00                                .....
+0006    00 00 00 00                                     DD	offset L$53
+000A    02 02                                           ..
+000C    00 00                                           DW	offset is_leap_year_
+000E    00 00                                           DW	seg is_leap_year_
+0010    AF 02                                           ..
+0012    00 00                                           DW	offset DGROUP:L$43
+0014    00 00                                           DW	seg DGROUP:L$43
+0016    7B 00                                           {.
+0018    00 00                                           DW	offset DGROUP:L$52
+001A    00 00                                           DW	seg DGROUP:L$52
+001C    18 00 00 00 00 00 00 00                         ........
+
+Segment: .debug_line BYTE USE32 00000081 bytes
+0000                          L$54:
+0000    7D 00 00 00 02 00 10 00 00 00 01 00 FF 04 0A 00 }...............
+0010    01 01 01 01 00 00 00 00 00 00 00 12 03 44 3A 5C .............D:\
+0020    43 41 4C 45 4E 44 41 52 2E 43 00 00 00 00 00 03 CALENDAR.C......
+0030    02                                              .
+0031    00 00                                           DW	offset is_leap_year_
+0033    00 03 04                                        ...
+0036    00 00                                           DW	seg is_leap_year_
+0038    06 05 01 03 04 01 69 F8 03 03 3B 71 49 54 03 03 ......i...;qIT..
+0048    27 39 03 03 37 71 28 D0 21 2C 3C 24 15 3C 03 03 '9..7q(.!,<$.<..
+0058    37 71 3C 3D 21 54 35 40 34 03 04 2B 2C 44 4C 35 7q<=!T5@4..+,DL5
+0068    24 15 4C 34 2D 03 05 53 34 98 34 03 03 27 34 90 $.L4-..S4.4..'4.
+0078    34 03 03 27 31 20 00 01 01                      4..'1 ...
+
+Segment: .debug_loc BYTE USE32 00000000 bytes
+
+Segment: .debug_abbrev BYTE USE32 00000086 bytes
+0000                          L$55:
+0000    06 11 01 01 13 03 08 10 06 13 0F 1B 08 25 08 42 .............%.B
+0010    0F 43 06 35 10 82 41 0B 83 41 06 00 00 09 24 00 .C.5..A..A....$.
+0020    03 08 3E 0B 0B 0B 00 00 88 01 2E 01 01 13 32 0B ..>...........2.
+0030    49 13 2C 0F 46 0A 03 08 3F 0C 20 0B 36 0B 27 0C I.,.F...?. .6.'.
+0040    4C 0B 34 0C 2A 0A 11 01 12 01 33 0B 40 0A 00 00 L.4.*.....3.@...
+0050    C8 01 05 00 03 08 02 0A 84 41 0A 49 13 00 00 D2 .........A.I....
+0060    01 34 00 32 0B 3F 0C 34 0C 03 08 02 0A 49 13 00 .4.2.?.4.....I..
+0070    00 66 0B 01 01 13 11 01 12 01 00 00 18 01 00 37 .f.............7
+0080    0F 49 13 00 00 00                               .I....
+
+Segment: .debug_macinfo BYTE USE32 00000001 bytes
+0000                          L$56:
+0000    00                                              .
+
+Segment: .debug_str BYTE USE32 00000000 bytes
+
+Segment: .WATCOM_references BYTE USE32 00000004 bytes
+0000    00 00 00 00                                     ....
+0004                          L$57:
+
