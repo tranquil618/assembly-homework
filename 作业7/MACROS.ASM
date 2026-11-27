@@ -1,0 +1,10 @@
+; 宏在汇编时展开为指令，无 CALL/RET，不单独汇编链接。
+SAVE_AX_DX MACRO
+    PUSH AX
+    PUSH DX
+ENDM
+
+RESTORE_AX_DX MACRO
+    POP DX
+    POP AX
+ENDM
