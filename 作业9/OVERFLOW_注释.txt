@@ -1,0 +1,575 @@
+溢出中断反汇编注释
+
+真实目标为 USE16、8086，外部符号由链接器修正。
+本次测试四项全部 PASS，计数为 2，原 INT4 向量恢复为 YES。
+
+Module: D:\OVERFLOW.C
+GROUP: 'DGROUP' CONST,CONST2,_DATA,_BSS
+
+Segment: _TEXT BYTE USE16 0000022E bytes
+
+#include <stdio.h>
+#include <dos.h>
+
+/* 中断处理程序只记录事件，回到主程序后再输出。 */
+static volatile unsigned overflow_count = 0;
+static void (__interrupt __far *old_int4)(void);
+
+/* __interrupt 让编译器保存现场，并以 IRET 返回。 */
+static void __interrupt __far overflow_handler(void)
+0000                          overflow_handler_:
+; 中断函数保存寄存器。CPU 的 FLAGS、CS、返回 IP 已在进入处理程序前入栈。
+0000    50                        push        ax
+0001    51                        push        cx
+0002    52                        push        dx
+0003    53                        push        bx
+0004    54                        push        sp
+0005    55                        push        bp
+0006    56                        push        si
+0007    57                        push        di
+0008    1E                        push        ds
+0009    06                        push        es
+000A    50                        push        ax
+000B    50                        push        ax
+000C    89 E5                     mov         bp,sp
+000E    81 EC 02 00               sub         sp,0x0002
+0012    FC                        cld
+; 设置 DS 为本程序数据段，保证计数器访问正确。
+0013    B8 00 00                  mov         ax,DGROUP:CONST
+0016    8E D8                     mov         ds,ax
+
+{
+    ++overflow_count;
+0018                          L$1:
+; 计数器加一，表示自定义 INT 4 实际执行过一次。
+0018    FF 06 00 00               inc         word ptr _overflow_count
+
+}
+001C                          L$2:
+001C    89 EC                     mov         sp,bp
+001E    58                        pop         ax
+001F    58                        pop         ax
+0020    07                        pop         es
+0021    1F                        pop         ds
+0022    5F                        pop         di
+0023    5E                        pop         si
+0024    5D                        pop         bp
+0025    5B                        pop         bx
+0026    5B                        pop         bx
+0027    5A                        pop         dx
+0028    59                        pop         cx
+0029    58                        pop         ax
+; CF 是 IRET 的机器码（不是标志 CF）。它恢复 IP、CS 和 FLAGS。
+002A    CF                        iret
+
+
+/* 运算在汇编里进行，避免执行 C 的有符号溢出表达式。
+   ADD 与 INTO 必须相邻，防止 OF 被其他指令改写。 */
+static unsigned char add_and_check(unsigned char left, unsigned char right)
+002B                          add_and_check_:
+002B    50                        push        ax
+002C    B8 14 00                  mov         ax,0x0014
+002F    E8 00 00                  call        __STK
+0032    58                        pop         ax
+0033    53                        push        bx
+0034    51                        push        cx
+0035    56                        push        si
+0036    57                        push        di
+0037    55                        push        bp
+0038    89 E5                     mov         bp,sp
+003A    81 EC 08 00               sub         sp,0x0008
+003E                          L$3:
+003E    88 46 FA                  mov         byte ptr -0x6[bp],al
+0041    88 56 F8                  mov         byte ptr -0x8[bp],dl
+
+{
+    unsigned char result;
+    __asm {
+0044    8A 86 FA FF               mov         al,byte ptr -0x6[bp]
+; 执行八位 ADD，硬件同时设置 CF、OF 等标志。
+0048    02 86 F8 FF               add         al,byte ptr -0x8[bp]
+; CE 是 INTO 的机器码，紧跟 ADD；没有 JO/JNO 分支。
+004C    CE                        into
+; 中断返回后继续保存 AL，表明处理程序没有破坏加法结果。
+004D    88 86 FC FF               mov         byte ptr -0x4[bp],al
+
+        mov al, left
+        add al, right
+        into
+        mov result, al
+    }
+    return result;
+0051    8A 46 FC                  mov         al,byte ptr -0x4[bp]
+0054    88 46 FE                  mov         byte ptr -0x2[bp],al
+
+}
+0057    8A 46 FE                  mov         al,byte ptr -0x2[bp]
+005A                          L$4:
+005A    89 EC                     mov         sp,bp
+005C    5D                        pop         bp
+005D    5F                        pop         di
+005E    5E                        pop         si
+005F    59                        pop         cx
+0060    5B                        pop         bx
+0061    C3                        ret
+
+
+static int run_case(const char *name, unsigned char left,
+0062                          run_case_:
+0062    50                        push        ax
+0063    B8 28 00                  mov         ax,0x0028
+0066    E8 00 00                  call        __STK
+0069    58                        pop         ax
+006A    56                        push        si
+006B    57                        push        di
+006C    55                        push        bp
+006D    89 E5                     mov         bp,sp
+006F    81 EC 16 00               sub         sp,0x0016
+0073                          L$5:
+0073    89 46 EA                  mov         word ptr -0x16[bp],ax
+0076    88 56 FE                  mov         byte ptr -0x2[bp],dl
+0079    88 5E FC                  mov         byte ptr -0x4[bp],bl
+007C    89 4E EE                  mov         word ptr -0x12[bp],cx
+
+                    unsigned char right, unsigned expected_result,
+                    unsigned expected_interrupts)
+{
+    unsigned before = overflow_count;
+007F    A1 00 00                  mov         ax,word ptr _overflow_count
+0082    89 46 EC                  mov         word ptr -0x14[bp],ax
+
+    unsigned result = add_and_check(left, right);
+0085    8A 46 FC                  mov         al,byte ptr -0x4[bp]
+0088    30 E4                     xor         ah,ah
+008A    89 C2                     mov         dx,ax
+008C    8A 46 FE                  mov         al,byte ptr -0x2[bp]
+008F    30 E4                     xor         ah,ah
+0091    E8 00 00                  call        add_and_check_
+0094    30 E4                     xor         ah,ah
+0096    89 46 F2                  mov         word ptr -0xe[bp],ax
+
+    unsigned events = overflow_count - before;
+0099    A1 00 00                  mov         ax,word ptr _overflow_count
+009C    2B 46 EC                  sub         ax,word ptr -0x14[bp]
+009F    89 46 F4                  mov         word ptr -0xc[bp],ax
+
+    int ok = result == expected_result && events == expected_interrupts;
+00A2    8B 46 F2                  mov         ax,word ptr -0xe[bp]
+00A5    3B 46 EE                  cmp         ax,word ptr -0x12[bp]
+00A8    75 08                     jne         L$6
+00AA    8B 46 F4                  mov         ax,word ptr -0xc[bp]
+00AD    3B 46 08                  cmp         ax,word ptr 0x8[bp]
+00B0    74 02                     je          L$7
+00B2                          L$6:
+00B2    EB 07                     jmp         L$8
+00B4                          L$7:
+00B4    C7 46 F8 01 00            mov         word ptr -0x8[bp],0x0001
+00B9    EB 05                     jmp         L$9
+00BB                          L$8:
+00BB    C7 46 F8 00 00            mov         word ptr -0x8[bp],0x0000
+00C0                          L$9:
+00C0    8B 46 F8                  mov         ax,word ptr -0x8[bp]
+00C3    89 46 F6                  mov         word ptr -0xa[bp],ax
+
+
+    printf("%s: result=%u, INT4=%u, %s\n",
+00C6    83 7E F6 00               cmp         word ptr -0xa[bp],0x0000
+00CA    74 07                     je          L$10
+00CC    C7 46 FA 00 00            mov         word ptr -0x6[bp],offset DGROUP:L$24
+00D1    EB 05                     jmp         L$11
+00D3                          L$10:
+00D3    C7 46 FA 05 00            mov         word ptr -0x6[bp],offset DGROUP:L$25
+00D8                          L$11:
+00D8    FF 76 FA                  push        word ptr -0x6[bp]
+00DB    8B 46 F4                  mov         ax,word ptr -0xc[bp]
+00DE    50                        push        ax
+00DF    8B 46 F2                  mov         ax,word ptr -0xe[bp]
+00E2    50                        push        ax
+00E3    8B 46 EA                  mov         ax,word ptr -0x16[bp]
+00E6    50                        push        ax
+00E7    B8 0A 00                  mov         ax,offset DGROUP:L$26
+00EA    50                        push        ax
+00EB    E8 00 00                  call        printf_
+00EE    83 C4 0A                  add         sp,0x000a
+
+           name, result, events, ok ? "PASS" : "FAIL");
+    return ok;
+00F1    8B 46 F6                  mov         ax,word ptr -0xa[bp]
+00F4    89 46 F0                  mov         word ptr -0x10[bp],ax
+
+}
+00F7    8B 46 F0                  mov         ax,word ptr -0x10[bp]
+00FA                          L$12:
+00FA    89 EC                     mov         sp,bp
+00FC    5D                        pop         bp
+00FD    5F                        pop         di
+00FE    5E                        pop         si
+00FF    C2 02 00                  ret         0x0002
+
+
+int main(void)
+
+Routine Size: 258 bytes,    Routine Base: _TEXT + 0000
+
+0102                          main_:
+0102    B8 1E 00                  mov         ax,0x001e
+0105    E8 00 00                  call        __STK
+0108    53                        push        bx
+0109    51                        push        cx
+010A    52                        push        dx
+010B    56                        push        si
+010C    57                        push        di
+010D    55                        push        bp
+010E    89 E5                     mov         bp,sp
+0110    81 EC 0C 00               sub         sp,0x000c
+
+{
+    int ok = 1;
+0114                          L$13:
+0114    C7 46 F4 01 00            mov         word ptr -0xc[bp],0x0001
+
+    int restored;
+
+    old_int4 = _dos_getvect(4);
+0119    B8 04 00                  mov         ax,0x0004
+011C    E8 00 00                  call        _dos_getvect_
+011F    89 C3                     mov         bx,ax
+0121    89 D0                     mov         ax,dx
+0123    89 1E 00 00               mov         word ptr _old_int4,bx
+0127    A3 02 00                  mov         word ptr _old_int4+0x2,ax
+
+    _dos_setvect(4, overflow_handler);
+012A    B9 00 00                  mov         cx,seg overflow_handler_
+012D    BA 00 00                  mov         dx,offset overflow_handler_
+0130    89 D0                     mov         ax,dx
+0132    BA 04 00                  mov         dx,0x0004
+0135    89 C3                     mov         bx,ax
+0137    89 D0                     mov         ax,dx
+0139    E8 00 00                  call        _dos_setvect_
+
+
+    puts("8-bit signed addition / INTO demonstration");
+013C    B8 26 00                  mov         ax,offset DGROUP:L$27
+013F    E8 00 00                  call        puts_
+
+    /* 使用按位与，而非短路逻辑，确保每个案例都执行。 */
+    ok &= run_case("100 + 20", 100, 20, 120, 0);
+0142    31 C0                     xor         ax,ax
+0144    50                        push        ax
+0145    B9 78 00                  mov         cx,0x0078
+0148    BB 14 00                  mov         bx,0x0014
+014B    BA 64 00                  mov         dx,0x0064
+014E    B8 51 00                  mov         ax,offset DGROUP:L$28
+0151    E8 00 00                  call        run_case_
+0154    21 46 F4                  and         word ptr -0xc[bp],ax
+
+    ok &= run_case("127 + 1", 127, 1, 128, 1);
+0157    B8 01 00                  mov         ax,0x0001
+015A    50                        push        ax
+015B    B9 80 00                  mov         cx,0x0080
+015E    BB 01 00                  mov         bx,0x0001
+0161    BA 7F 00                  mov         dx,0x007f
+0164    B8 5A 00                  mov         ax,offset DGROUP:L$29
+0167    E8 00 00                  call        run_case_
+016A    21 46 F4                  and         word ptr -0xc[bp],ax
+
+    ok &= run_case("-128 + (-1)", 128, 255, 127, 1);
+016D    B8 01 00                  mov         ax,0x0001
+0170    50                        push        ax
+0171    B9 7F 00                  mov         cx,0x007f
+0174    BB FF 00                  mov         bx,0x00ff
+0177    BA 80 00                  mov         dx,0x0080
+017A    B8 62 00                  mov         ax,offset DGROUP:L$30
+017D    E8 00 00                  call        run_case_
+0180    21 46 F4                  and         word ptr -0xc[bp],ax
+
+    ok &= run_case("-1 + 1", 255, 1, 0, 0);
+0183    31 C0                     xor         ax,ax
+0185    50                        push        ax
+0186    31 C9                     xor         cx,cx
+0188    BB 01 00                  mov         bx,0x0001
+018B    BA FF 00                  mov         dx,0x00ff
+018E    B8 6E 00                  mov         ax,offset DGROUP:L$31
+0191    E8 00 00                  call        run_case_
+0194    21 46 F4                  and         word ptr -0xc[bp],ax
+
+
+    /* 恢复向量后才能退出，避免它指向已经释放的程序内存。 */
+    _dos_setvect(4, old_int4);
+0197    A1 00 00                  mov         ax,word ptr _old_int4
+019A    8B 0E 02 00               mov         cx,word ptr _old_int4+0x2
+019E    BA 04 00                  mov         dx,0x0004
+01A1    89 C3                     mov         bx,ax
+01A3    89 D0                     mov         ax,dx
+01A5    E8 00 00                  call        _dos_setvect_
+
+    restored = _dos_getvect(4) == old_int4;
+01A8    B8 04 00                  mov         ax,0x0004
+01AB    E8 00 00                  call        _dos_getvect_
+01AE    89 C3                     mov         bx,ax
+01B0    89 D0                     mov         ax,dx
+01B2    89 C2                     mov         dx,ax
+01B4    8B 0E 00 00               mov         cx,word ptr _old_int4
+01B8    A1 02 00                  mov         ax,word ptr _old_int4+0x2
+01BB    39 C2                     cmp         dx,ax
+01BD    75 0B                     jne         L$14
+01BF    39 CB                     cmp         bx,cx
+01C1    75 07                     jne         L$14
+01C3    C7 46 FA 01 00            mov         word ptr -0x6[bp],0x0001
+01C8    EB 05                     jmp         L$15
+01CA                          L$14:
+01CA    C7 46 FA 00 00            mov         word ptr -0x6[bp],0x0000
+01CF                          L$15:
+01CF    8B 46 FA                  mov         ax,word ptr -0x6[bp]
+01D2    89 46 F8                  mov         word ptr -0x8[bp],ax
+
+    printf("Overflow reports: %u\n", overflow_count);
+01D5    A1 00 00                  mov         ax,word ptr _overflow_count
+01D8    50                        push        ax
+01D9    B8 75 00                  mov         ax,offset DGROUP:L$32
+01DC    50                        push        ax
+01DD    E8 00 00                  call        printf_
+01E0    83 C4 04                  add         sp,0x0004
+
+    printf("Original INT4 vector restored: %s\n", restored ? "YES" : "NO");
+01E3    83 7E F8 00               cmp         word ptr -0x8[bp],0x0000
+01E7    74 07                     je          L$16
+01E9    C7 46 FC 8B 00            mov         word ptr -0x4[bp],offset DGROUP:L$33
+01EE    EB 05                     jmp         L$17
+01F0                          L$16:
+01F0    C7 46 FC 8F 00            mov         word ptr -0x4[bp],offset DGROUP:L$34
+01F5                          L$17:
+01F5    FF 76 FC                  push        word ptr -0x4[bp]
+01F8    B8 92 00                  mov         ax,offset DGROUP:L$35
+01FB    50                        push        ax
+01FC    E8 00 00                  call        printf_
+01FF    83 C4 04                  add         sp,0x0004
+
+    return ok && restored ? 0 : 1;
+0202    83 7E F4 00               cmp         word ptr -0xc[bp],0x0000
+0206    74 06                     je          L$18
+0208    83 7E F8 00               cmp         word ptr -0x8[bp],0x0000
+020C    75 02                     jne         L$19
+020E                          L$18:
+020E    EB 07                     jmp         L$20
+0210                          L$19:
+0210    C7 46 FE 00 00            mov         word ptr -0x2[bp],0x0000
+0215    EB 05                     jmp         L$21
+0217                          L$20:
+0217    C7 46 FE 01 00            mov         word ptr -0x2[bp],0x0001
+021C                          L$21:
+021C    8B 46 FE                  mov         ax,word ptr -0x2[bp]
+021F    89 46 F6                  mov         word ptr -0xa[bp],ax
+
+}
+0222    8B 46 F6                  mov         ax,word ptr -0xa[bp]
+0225                          L$22:
+0225    89 EC                     mov         sp,bp
+0227    5D                        pop         bp
+0228    5F                        pop         di
+0229    5E                        pop         si
+022A    5A                        pop         dx
+022B    59                        pop         cx
+022C    5B                        pop         bx
+022D    C3                        ret
+022E                          L$23:
+
+Routine Size: 300 bytes,    Routine Base: _TEXT + 0102
+
+No disassembly errors
+
+Segment: CONST WORD USE16 000000B5 bytes
+0000                          L$24:
+0000    50 41 53 53 00                                  PASS.
+0005                          L$25:
+0005    46 41 49 4C 00                                  FAIL.
+000A                          L$26:
+000A    25 73 3A 20 72 65 73 75 6C 74 3D 25 75 2C 20 49 %s: result=%u, I
+001A    4E 54 34 3D 25 75 2C 20 25 73 0A 00             NT4=%u, %s..
+0026                          L$27:
+0026    38 2D 62 69 74 20 73 69 67 6E 65 64 20 61 64 64 8-bit signed add
+0036    69 74 69 6F 6E 20 2F 20 49 4E 54 4F 20 64 65 6D ition / INTO dem
+0046    6F 6E 73 74 72 61 74 69 6F 6E 00                onstration.
+0051                          L$28:
+0051    31 30 30 20 2B 20 32 30 00                      100 + 20.
+005A                          L$29:
+005A    31 32 37 20 2B 20 31 00                         127 + 1.
+0062                          L$30:
+0062    2D 31 32 38 20 2B 20 28 2D 31 29 00             -128 + (-1).
+006E                          L$31:
+006E    2D 31 20 2B 20 31 00                            -1 + 1.
+0075                          L$32:
+0075    4F 76 65 72 66 6C 6F 77 20 72 65 70 6F 72 74 73 Overflow reports
+0085    3A 20 25 75 0A 00                               : %u..
+008B                          L$33:
+008B    59 45 53 00                                     YES.
+008F                          L$34:
+008F    4E 4F 00                                        NO.
+0092                          L$35:
+0092    4F 72 69 67 69 6E 61 6C 20 49 4E 54 34 20 76 65 Original INT4 ve
+00A2    63 74 6F 72 20 72 65 73 74 6F 72 65 64 3A 20 25 ctor restored: %
+00B2    73 0A 00                                        s..
+
+Segment: CONST2 WORD USE16 00000000 bytes
+
+Segment: _DATA WORD USE16 00000002 bytes
+0000                          _overflow_count:
+0000    00 00                                           ..
+
+Segment: _BSS WORD USE16 00000004 bytes
+0000                          _old_int4:
+
+BSS Size: 4 bytes
+
+Segment: .debug_info BYTE USE32 0000035E bytes
+0000                          L$36:
+0000    5A 03 00 00 02 00                               Z.....
+0006    00 00 00 00                                     DD	offset L$38
+000A    02 06 5D 03 00 00 44 3A 5C 4F 56 45 52 46 4C 4F ..]...D:\OVERFLO
+001A    57 2E 43 00                                     W.C.
+001E    00 00 00 00                                     DD	offset L$37
+0022    01 00 56 31 2E 30 20 57 41 54 43 4F 4D 00 00    ..V1.0 WATCOM..
+0031    00 00 00 00                                     DD	offset L$39
+0035    00 00 00 00 02                                  .....
+003A    04 00 00 00                                     DD	offset L$40
+003E    09 63 68 61 72 00 08 01 09 73 69 67 6E 65 64 20 .char....signed
+004E    63 68 61 72 00 06 01 09 75 6E 73 69 67 6E 65 64 char....unsigned
+005E    20 63 68 61 72 00 08 01 09 73 68 6F 72 74 00 05  char....short..
+006E    02 09 75 6E 73 69 67 6E 65 64 20 73 68 6F 72 74 ..unsigned short
+007E    00 07 02 09 69 6E 74 00 05 02 09 75 6E 73 69 67 ....int....unsig
+008E    6E 65 64 20 69 6E 74 00 07 02 09 6C 6F 6E 67 00 ned int....long.
+009E    05 04 09 75 6E 73 69 67 6E 65 64 20 6C 6F 6E 67 ...unsigned long
+00AE    00 07 04 09 5F 5F 69 6E 74 36 34 00 05 08 09 75 ....__int64....u
+00BE    6E 73 69 67 6E 65 64 20 5F 5F 69 6E 74 36 34 00 nsigned __int64.
+00CE    07 08 09 5F 42 6F 6F 6C 00 07 01 09 76 6F 69 64 ..._Bool....void
+00DE    00 07 00 46 F3 00 00 00 01 01 D9 00 00 00 C4 01 ...F............
+00EE    D9 00 00 00 00 10 02 E1 00 00 00 D3 01 01 03 0A ................
+00FE    00 00                                           DW	seg _old_int4
+0100    00 00 6F 6C 64 5F 69 6E 74 34 00 03 03          ..old_int4...
+010D    00 00                                           DW	offset _old_int4
+010F    F3 00 00 00 D3 01 01 03 0A                      .........
+0118    00 00                                           DW	seg _overflow_count
+011A    00 00 6F 76 65 72 66 6C 6F 77 5F 63 6F 75 6E 74 ..overflow_count
+012A    00 03 03                                        ...
+012D    00 00                                           DW	offset _overflow_count
+012F    88 00 00 00 88 01 70 01 00 00 01 D9 00 00 00 18 ......p.........
+013F    03 0A                                           ..
+0141    00 00                                           DW	seg overflow_handler_
+0143    6F 76 65 72 66 6C 6F 77 5F 68 61 6E 64 6C 65 72 overflow_handler
+0153    00 00 00 01 01 00 00 02 91 18                   ..........
+015D    00 00                                           DW	offset overflow_handler_
+015F    2B 00                                           DW	offset add_and_check_
+0161    02 02 90 21 66 6F 01 00 00                      ...!fo...
+016A    18 00                                           DW	offset L$1
+016C    1C 00                                           DW	offset L$2
+016E    00 00 88 01 F1 01 00 00 01 55 00 00 00 13 03 0A .........U......
+017E    00 00                                           DW	seg add_and_check_
+0180    61 64 64 5F 61 6E 64 5F 63 68 65 63 6B 00 00 00 add_and_check...
+0190    01 01 00 00 02 91 0A                            .......
+0197    2B 00                                           DW	offset add_and_check_
+0199    62 00                                           DW	offset run_case_
+019B    00 02 90 21 C8 01 6C 65 66 74 00 02 91 7A 01 6B ...!..left...z.k
+01AB    55 00 00 00 C8 01 72 69 67 68 74 00 02 91 78 01 U.....right...x.
+01BB    6E 55 00 00 00 D2 01 01 00 01 2E 72 65 74 75 72 nU.........retur
+01CB    6E 00 01 63 55 00 00 00 66 F0 01 00 00          n..cU...f....
+01D8    3E 00                                           DW	offset L$3
+01DA    5A 00                                           DW	offset L$4
+01DC    D2 01 01 00 00 72 65 73 75 6C 74 00 02 91 7C 55 .....result...|U
+01EC    00 00 00 00 00 88 01 F4 02 00 00 01 81 00 00 00 ................
+01FC    11 03 0A                                        ...
+01FF    00 00                                           DW	seg run_case_
+0201    72 75 6E 5F 63 61 73 65 00 00 00 01 01 00 00 02 run_case........
+0211    91 06                                           ..
+0213    62 00                                           DW	offset run_case_
+0215    02 01                                           DW	offset main_
+0217    00 02 90 21 10 01 3E 00 00 00 C8 01 6E 61 6D 65 ...!..>.....name
+0227    00 02 91 6A 01 6B 1B 02 00 00 C8 01 6C 65 66 74 ...j.k......left
+0237    00 02 91 7E 01 6E 55 00 00 00 C8 01 72 69 67 68 ...~.nU.....righ
+0247    74 00 02 91 7C 01 6C 55 00 00 00 C8 01 65 78 70 t...|.lU.....exp
+0257    65 63 74 65 64 5F 72 65 73 75 6C 74 00 02 91 6E ected_result...n
+0267    01 6D 88 00 00 00 C8 01 65 78 70 65 63 74 65 64 .m......expected
+0277    5F 69 6E 74 65 72 72 75 70 74 73 00 02 91 08 03 _interrupts.....
+0287    92 22 02 88 00 00 00 D2 01 01 00 01 2E 72 65 74 ."...........ret
+0297    75 72 6E 00 01 6B 81 00 00 00 66 F3 02 00 00    urn..k....f....
+02A6    73 00                                           DW	offset L$5
+02A8    FA 00                                           DW	offset L$12
+02AA    D2 01 01 00 00 62 65 66 6F 72 65 00 02 91 6C 88 .....before...l.
+02BA    00 00 00 D2 01 01 00 00 72 65 73 75 6C 74 00 02 ........result..
+02CA    91 72 88 00 00 00 D2 01 01 00 00 65 76 65 6E 74 .r.........event
+02DA    73 00 02 91 74 88 00 00 00 D2 01 01 00 00 6F 6B s...t.........ok
+02EA    00 02 91 76 81 00 00 00 00 00 88 01 5C 03 00 00 ...v........\...
+02FA    01 81 00 00 00 12 03 0A                         ........
+0302    00 00                                           DW	seg main_
+0304    6D 61 69 6E 00 01 00 01 01 00 00 02 91 0C       main..........
+0312    02 01                                           DW	offset main_
+0314    2E 02                                           DW	offset L$23
+0316    00 02 90 21 D2 01 01 00 01 2E 72 65 74 75 72 6E ...!......return
+0326    00 01 6B 81 00 00 00 66 5B 03 00 00             ..k....f[...
+0332    14 01                                           DW	offset L$13
+0334    25 02                                           DW	offset L$22
+0336    D2 01 01 00 00 6F 6B 00 02 91 74 81 00 00 00 D2 .....ok...t.....
+0346    01 01 00 00 72 65 73 74 6F 72 65 64 00 02 91 78 ....restored...x
+0356    81 00 00 00 00 00 00 00                         ........
+
+Segment: .debug_pubnames BYTE USE32 0000001B bytes
+0000    17 00 00 00 02 00                               ......
+0006    00 00 00 00                                     DD	offset L$36
+000A    2E 02 00 00 F4 02 00 00 6D 61 69 6E 00 00 00 00 ........main....
+001A    00                                              .
+
+Segment: .debug_aranges BYTE USE32 0000002A bytes
+0000    26 00 00 00 02 00                               &.....
+0006    00 00 00 00                                     DD	offset L$36
+000A    02 02                                           ..
+000C    00 00                                           DW	offset overflow_handler_
+000E    00 00                                           DW	seg overflow_handler_
+0010    2E 02                                           ..
+0012    00 00                                           DW	offset DGROUP:L$24
+0014    00 00                                           DW	seg DGROUP:L$24
+0016    B5 00                                           ..
+0018    00 00                                           DW	offset DGROUP:_overflow_count
+001A    00 00                                           DW	seg DGROUP:_overflow_count
+001C    02 00                                           ..
+001E    00 00                                           DW	offset DGROUP:_old_int4
+0020    00 00                                           DW	seg DGROUP:_old_int4
+0022    04 00 00 00 00 00 00 00                         ........
+
+Segment: .debug_line BYTE USE32 0000006A bytes
+0000                          L$37:
+0000    66 00 00 00 02 00 10 00 00 00 01 00 FF 04 0A 00 f...............
+0010    01 01 01 01 00 00 00 00 00 00 00 12 03 44 3A 5C .............D:\
+0020    4F 56 45 52 46 4C 4F 57 2E 43 00 00 00 00 00 03 OVERFLOW.C......
+0030    02                                              .
+0031    00 00                                           DW	offset overflow_handler_
+0033    00 03 04                                        ...
+0036    00 00                                           DW	seg overflow_handler_
+0038    06 05 01 03 08 01 6D 1C 03 04 47 03 03 6F 03 06 ......m...G..o..
+0048    3F 24 39 03 04 7F 24 5C 30 9D B9 24 39 55 03 03 ?$9...$\0..$9U..
+0058    1F 50 55 25 60 64 64 03 03 5B 50 C0 44 88 8C 00 .PU%`dd..[P.D...
+0068    01 01                                           ..
+
+Segment: .debug_loc BYTE USE32 00000000 bytes
+
+Segment: .debug_abbrev BYTE USE32 000000AF bytes
+0000                          L$38:
+0000    06 11 01 01 13 03 08 10 06 13 0F 1B 08 25 08 42 .............%.B
+0010    0F 43 06 35 10 82 41 0B 83 41 06 00 00 09 24 00 .C.5..A..A....$.
+0020    03 08 3E 0B 0B 0B 00 00 46 15 01 01 13 32 0B 27 ..>.....F....2.'
+0030    0C 49 13 00 00 C4 01 05 00 49 13 00 00 10 0F 00 .I.......I......
+0040    33 0B 49 13 00 00 D3 01 34 00 32 0B 46 0A 3F 0C 3.I.....4.2.F.?.
+0050    34 0C 03 08 02 0A 49 13 00 00 88 01 2E 01 01 13 4.....I.........
+0060    32 0B 49 13 2C 0F 46 0A 03 08 3F 0C 20 0B 36 0B 2.I.,.F...?. .6.
+0070    27 0C 4C 0B 34 0C 2A 0A 11 01 12 01 33 0B 40 0A '.L.4.*.....3.@.
+0080    00 00 66 0B 01 01 13 11 01 12 01 00 00 C8 01 05 ..f.............
+0090    00 03 08 02 0A 84 41 0A 49 13 00 00 D2 01 34 00 ......A.I.....4.
+00A0    32 0B 3F 0C 34 0C 03 08 02 0A 49 13 00 00 00    2.?.4.....I....
+
+Segment: .debug_macinfo BYTE USE32 00000001 bytes
+0000                          L$39:
+0000    00                                              .
+
+Segment: .debug_str BYTE USE32 00000000 bytes
+
+Segment: .WATCOM_references BYTE USE32 00000004 bytes
+0000    00 00 00 00                                     ....
+0004                          L$40:
